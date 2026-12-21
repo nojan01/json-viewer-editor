@@ -104,7 +104,7 @@ test('saving edited JSON preserves user keys, concatenation, CRLF and current pa
         const parsed = core.parseDocument(original);
         let output = '', finished = false;
         const ctx = sandbox(['saveFile','getFileName'], {
-            jsonData:parsed.data, isModified:true, currentFilePath:'old.json', fileName:'old.json',
+            jsonData:parsed.data, isModified:true, currentFilePath:'old.json', sourceRevision:'old', fileName:'old.json',
             originalIndent:parsed.indent, originalCrlf:parsed.crlf, wasConcatenated:parsed.wasConcatenated,
             console, setTimeout(fn){fn()}, showNotification(){}, updateTitle(){},
             window:{__TAURI__:{core:{async invoke(command,args){
@@ -258,7 +258,7 @@ test('pipeline undo and redo swap detached roots without serializing large docum
 test('saving NDJSON keeps one record per line, including edits to a reopened document', async () => {
     let written = '';
     const ctx = sandbox(['saveFile','getFileName'], {
-        jsonData: [{id:1},{id:2}], isModified: true, currentFilePath: 'records.ndjson',
+        jsonData: [{id:1},{id:2}], isModified: true, currentFilePath: 'records.ndjson', sourceRevision: 'original',
         fileName: 'records.ndjson', originalCrlf: false, originalIndent: '', wasConcatenated: false,
         setTimeout(fn){fn()}, console, showNotification(){}, updateTitle(){},
         window: {__TAURI__:{core:{async invoke(command, args) {
@@ -284,4 +284,20 @@ test('REST requests with a custom API key reject automatic redirects', async () 
     await ctx.executeRestRequest();
     assert.equal(options.redirect, 'error');
     assert.equal(options.headers.get('X-Service-Key'), 'placeholder');
+});
+
+test('raw and chunked fallback reject invalid UTF-8 and preserve split characters', async () => {
+    let bytes = Uint8Array.of(34,255,34);
+    const ctx = sandbox(['readFileContent'], {
+        CHUNK_THRESHOLD:100, RAW_READ_THRESHOLD:100, CHUNK_SIZE:2, TextDecoder,
+        window:{__TAURI__:{core:{async invoke(command,args) {
+            if(command==='get_file_size') return bytes.length;
+            if(command==='read_file_chunk') return bytes.slice(args.offset,args.offset+args.length);
+            if(command==='read_file_raw' && bytes.length===3) return bytes;
+            throw new Error('unavailable');
+        }}}}
+    });
+    await assert.rejects(ctx.readFileContent('bad.json'),/nicht gelesen/);
+    bytes = Buffer.from('"€"');
+    assert.equal((await ctx.readFileContent('ok.json')).text,'"€"');
 });

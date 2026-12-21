@@ -1,5 +1,5 @@
 /* Keep traversal and preview serialization off the window thread. */
-importScripts('workspace-core.js');
+importScripts('json-core.js', 'workspace-core.js');
 self.onmessage = ({data: {source, options}}) => {
     try {
         const result = options.operation === 'flatten'

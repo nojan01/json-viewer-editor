@@ -13,7 +13,7 @@
         let wasConcatenated = false;
         let originalIndent = '  ';  // detected indent from original file
         let originalCrlf = false;    // detected CRLF from original file
-        let currentFilePath = null;
+        let currentFilePath = null, sourceRevision = null, patchBase = null;
         let expandedPaths = new Set();
         let expandAllMode = false; // When true, ALL nodes are expanded without using expandedPaths
         let expandAllDepthLimit = Infinity; // Depth limit for expandAllMode (Infinity = fully expanded)
@@ -489,7 +489,7 @@
             if (byteSize > CHUNK_THRESHOLD) {
                 try {
                     console.log(`[ReadFile] Using CHUNKED reading (${Math.ceil(byteSize / CHUNK_SIZE)} chunks of ${CHUNK_SIZE / 1024 / 1024} MB)`);
-                    const decoder = new TextDecoder('utf-8', { fatal: false });
+                    const decoder = new TextDecoder('utf-8', { fatal: true });
                     const chunks = [];
                     let offset = 0;
                     
@@ -534,7 +534,7 @@
                     console.log('[ReadFile] Using read_file_raw (medium file mode)');
                     const buffer = await window.__TAURI__.core.invoke('read_file_raw', { path: filePath });
                     console.log(`[ReadFile] read_file_raw returned: type=${typeof buffer}, constructor=${buffer?.constructor?.name}, byteLength=${buffer?.byteLength}`);
-                    const text = new TextDecoder('utf-8').decode(buffer);
+                    const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
                     if (isValidText(text)) {
                         console.log(`[ReadFile] Raw read OK, ${text.length} chars`);
                         return { text, byteSize };
@@ -565,7 +565,7 @@
             try {
                 console.log('[ReadFile] Fallback: trying read_file_raw');
                 const buffer = await window.__TAURI__.core.invoke('read_file_raw', { path: filePath });
-                const text = new TextDecoder('utf-8').decode(buffer);
+                const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
                 if (isValidText(text)) {
                     console.log(`[ReadFile] Fallback raw read OK, ${text.length} chars`);
                     return { text, byteSize: byteSize || text.length };
@@ -579,7 +579,7 @@
             if (byteSize > 0 && byteSize <= CHUNK_THRESHOLD) {
                 try {
                     console.log('[ReadFile] Last resort: chunked reading for small file');
-                    const decoder = new TextDecoder('utf-8', { fatal: false });
+                    const decoder = new TextDecoder('utf-8', { fatal: true });
                     const chunks = [];
                     let offset = 0;
                     while (offset < byteSize) {
@@ -653,7 +653,7 @@
                 await new Promise(r => setTimeout(r, 16));
                 
                 const buffer = await window.__TAURI__.core.invoke('get_compact_bytes');
-                const text = new TextDecoder('utf-8').decode(buffer);
+                const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
                 console.log(`[Parse] Got compact bytes: ${text.length} chars`);
                 
                 // Step 3: JSON.parse on compact data (much faster than on formatted original)
@@ -686,10 +686,7 @@
             await new Promise(r => setTimeout(r, 16));
             
             const parseStart = performance.now();
-            const isNdjson = /\.(jsonl|ndjson)$/i.test(filePath || '');
-            const parsedDocument = isNdjson
-                ? { data: JsonCore.parseNdjson(text), wasConcatenated: false, indent: '', crlf: text.includes('\r\n') }
-                : JsonCore.parseDocument(text);
+            const parsedDocument = JsonCore.parseFile(text,filePath);
             const data = parsedDocument.data;
             const parseTime = performance.now() - parseStart;
             text = null; // Free memory
@@ -715,6 +712,8 @@
         async function finalizeLoad(result, filePath, startTime) {
             if (typeof beginDocument === 'function') beginDocument();
             jsonData = result.jsonData;
+            sourceRevision = result.revision ?? null;
+            try { patchBase = JSON.stringify(jsonData); } catch { patchBase = null; }
             currentFilePath = filePath;
             fileName = result.name || getFileName(filePath);
             undoStack = []; redoStack = [];
@@ -767,7 +766,11 @@
             try {
                 status.textContent = `Lade ${getFileName(filePath)}…`;
                 const startTime = performance.now();
+                const revision = () => window.__TAURI__.core.invoke('file_revision',{path:filePath});
+                const before = await revision();
                 const result = await readAndParseFile(filePath);
+                result.revision = await revision();
+                if (before !== result.revision) throw new Error('Datei beim Lesen geändert / File changed while reading');
                 await finalizeLoad(result, filePath, startTime);
                 return true;
             } catch (err) {
@@ -869,10 +872,8 @@
             }
             try {
                 const start = performance.now();
-                const text = await file.text();
-                const parsed = /\.(jsonl|ndjson)$/i.test(file.name)
-                    ? {data: JsonCore.parseNdjson(text), indent: '', crlf: text.includes('\r\n')}
-                    : JsonCore.parseDocument(text);
+                const text = new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
+                const parsed = JsonCore.parseFile(text,file.name);
                 await finalizeLoad({ jsonData: parsed.data, name: file.name, fileSize: file.size,
                     nodeCount: 0, parseTime: performance.now() - start, ...parsed }, null, start);
                 return true;
@@ -3189,7 +3190,7 @@
                             // Unmodified and same format: copy original file 1:1 (preserves exact formatting + size)
                             await window.__TAURI__.core.invoke('copy_file', {
                                 source: currentFilePath,
-                                dest: filePath
+                                dest: filePath, expected: sourceRevision
                             });
                         } else {
                             // Modified: serialize with JSON.stringify in JS
@@ -3250,7 +3251,9 @@
                                 i = end;
                             }
                             
-                            await window.__TAURI__.core.invoke('save_file_finish', { path: filePath });
+                            sourceRevision = await window.__TAURI__.core.invoke('save_file_finish', {
+                                path: filePath, expected: sourceRevision, source: currentFilePath
+                            });
                             chunkedSavePath = null;
 
                             // Free the large string
@@ -4548,13 +4551,14 @@
                 const reader = new FileReader();
                 reader.onload = (ev) => {
                     try {
-                        diffSecondData = JsonCore.parseValue(ev.target.result);
+                        const text = new TextDecoder('utf-8', {fatal:true}).decode(ev.target.result);
+                        diffSecondData = JsonCore.parseFile(text,file.name).data;
                         renderDiffPanels();
                     } catch(err) {
                         showNotification('Fehler beim Parsen: ' + err.message);
                     }
                 };
-                reader.readAsText(file);
+                reader.readAsArrayBuffer(file);
             };
             input.click();
         }
@@ -4796,25 +4800,14 @@
             const op = document.getElementById('bulkOp').value;
             const keyFrom = document.getElementById('bulkKeyFrom').value.trim();
             if (!keyFrom) { showNotification('Bitte Key-Name eingeben'); return; }
-            const count = countBulkMatches(jsonData, op, keyFrom);
             const preview = document.getElementById('bulkPreview');
             preview.style.display = 'block';
-            preview.textContent = `Gefunden: ${count} Vorkommen von "${keyFrom}" werden betroffen.`;
-        }
-        function countBulkMatches(data, op, key, count = { n: 0 }) {
-            if (data === null || typeof data !== 'object') return count.n;
-            if (Array.isArray(data)) {
-                for (const item of data) {
-                    if (typeof item === 'object' && item !== null) countBulkMatches(item, op, key, count);
-                }
-            } else {
-                const keys = Object.keys(data);
-                for (const k of keys) {
-                    if (k === key) count.n++;
-                    if (typeof data[k] === 'object' && data[k] !== null) countBulkMatches(data[k], op, key, count);
-                }
-            }
-            return count.n;
+            try {
+                const count = JsonCore.bulkEdit(jsonData, op, keyFrom,
+                    document.getElementById('bulkKeyTo').value.trim(),
+                    document.getElementById('bulkNewValue').value.trim(), true);
+                preview.textContent = currentLang === 'en' ? count + ' changes' : count + ' Änderungen';
+            } catch (error) { preview.textContent = error.message; }
         }
         function bulkApply() {
             if (!allowDocumentFeature()) return;
@@ -4843,26 +4836,19 @@
         document.getElementById('btnBulkApply').onclick = bulkApply;
 
         // ============ JSON PATCH EXPORT (RFC 6902) ============
-        let patchOps = [];
-        function recordPatch(op, path, value, oldValue) {
-            const jsonPointer = path.replace(/\$/g, '').replace(/\./g, '/').replace(/\[(\d+)\]/g, '/$1');
-            if (op === 'replace') patchOps.push({ op: 'replace', path: jsonPointer || '/', value });
-            else if (op === 'add') patchOps.push({ op: 'add', path: jsonPointer || '/', value });
-            else if (op === 'remove') patchOps.push({ op: 'remove', path: jsonPointer || '/' });
+        async function exportJsonPatch() {
+            if (jsonData === undefined || documentBusy) return;
+            try {
+                if (patchBase === null) throw new Error('Patch zu groß / Patch too large');
+                const ops = JsonCore.jsonPatch(JSON.parse(patchBase), jsonData);
+                if (!ops.length) return showNotification(wx('Keine Änderungen','No changes'));
+                const text = JSON.stringify(ops,null,2);
+                if (await queueDocumentOperation(() => writeExport(text,'patch.json'))) {
+                    showNotification(wx('Patch exportiert','Patch exported'));
+                }
+            } catch (error) { showNotification(error.message,'error'); }
         }
-        function exportJsonPatch() {
-            if (patchOps.length === 0) {
-                showNotification('Keine Änderungen zum Exportieren');
-                return;
-            }
-            const json = JSON.stringify(patchOps, null, 2);
-            const blob = new Blob([json], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url; a.download = 'patch.json'; a.click();
-            URL.revokeObjectURL(url);
-            showNotification(`${patchOps.length} Patch-Operationen exportiert`);
-        }
+        document.getElementById('btnPatch').onclick = exportJsonPatch;
 
         // ============ REST CLIENT ============
         const restOverlay = document.getElementById('restOverlay');

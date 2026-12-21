@@ -155,7 +155,7 @@ foreach ($row in $transferData.rows) {
     # Daten ab Startspalte
     $colIndex = $startCol
     foreach ($value in $row.data) {
-        if ($null -ne $value -and $value -ne "") {
+        if ($null -ne $value -and ($value -isnot [string] -or $value.Length -gt 0)) {
             $worksheet.Cells[$newRowNum, $colIndex].Value = $value
             Write-Host "DEBUG - Wert '$value' in Spalte $colIndex, Zeile $newRowNum" -ForegroundColor Magenta
         }

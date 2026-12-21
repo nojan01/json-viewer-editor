@@ -31,7 +31,7 @@ function viewState() {
         collapsed: [...(window._collapsedInExpandAll || [])], selectedPath });
 }
 function captureDocument() {
-    return { jsonData, fileName, fileSize, wasConcatenated, originalIndent, originalCrlf, currentFilePath,
+    return { jsonData, fileName, fileSize, sourceRevision, patchBase, wasConcatenated, originalIndent, originalCrlf, currentFilePath,
         expandedPaths, expandAllMode, expandAllDepthLimit, totalExpandedCount, selectedPath, selectedIndex,
         isModified, currentExpandLevel, maxDepth, undoStack, redoStack, scrollTop, bookmarks, visibleRows, metadataDirty,
         searchMatches, currentMatchIndex, searchKeysOnly, searchValuesOnly, searchRegex,
@@ -83,7 +83,7 @@ function applyViewState(view) {
     renderTree(); updateLevelDisplay(); updateBreadcrumb();
 }
 function restoreDocumentState(state) {
-    ({ jsonData, fileName, fileSize, wasConcatenated, originalIndent, originalCrlf, currentFilePath,
+    ({ jsonData, fileName, fileSize, sourceRevision, patchBase, wasConcatenated, originalIndent, originalCrlf, currentFilePath,
         expandedPaths, expandAllMode, expandAllDepthLimit, totalExpandedCount, selectedPath, selectedIndex,
         isModified, currentExpandLevel, maxDepth, undoStack, redoStack, scrollTop, bookmarks, visibleRows, metadataDirty,
         searchMatches, currentMatchIndex, searchKeysOnly, searchValuesOnly, searchRegex,
@@ -251,7 +251,7 @@ async function closeDocument(id) {
             if (other && !(await activateDocument(other.id))) return;
             if (!other) {
                 documentButtons.forEach(button => button.disabled = true); tableSource = null;
-                activeDocumentId = null; jsonData = undefined; currentFilePath = null; fileName = ''; isModified = false;
+                activeDocumentId = null; jsonData = undefined; patchBase = null; sourceRevision = null; currentFilePath = null; fileName = ''; isModified = false;
                 undoStack = []; redoStack = []; tableData = []; tableFilteredData = []; visibleRows = []; searchMatches = [];
                 tableColumns = []; selectedPath = null; selectedIndex = -1; scrollTop = 0;
                 hideTableView(); hideRawView(); hideDiffView(); hideMatchList();
@@ -860,12 +860,12 @@ async function pickSecondJsonFile(onLoading) {
         if (!selected) return null;
         const path = Array.isArray(selected) ? selected[0] : selected;
         onLoading?.();
-        const result = await readFileContent(path); return { data: parseJSON(result.text), name: getFileName(path) };
+        const result = await readFileContent(path); return { data: JsonCore.parseFile(result.text,path).data, name: getFileName(path) };
     }
     const input = document.createElement('input'); input.type = 'file'; input.accept = '.json,.jsonl,.ndjson,.txt';
     const file = await new Promise(resolve => { input.onchange = event => resolve(event.target.files[0] || null); input.click(); });
     if (!file) return null;
-    return { data: parseJSON(await file.text()), name: file.name };
+    return { data: JsonCore.parseFile(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()),file.name).data, name: file.name };
 }
 async function loadSmartDiffFile() {
     try {

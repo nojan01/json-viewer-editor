@@ -166,3 +166,5 @@ Die App benötigt beim ersten Start eine Internetverbindung um die SheetJS-Bibli
 ## Version
 
 v1.0.0 - © Norbert Jander 2025
+
+Der Watcher prüft beim Start und alle zwei Sekunden auch umbenannte Dateien. Erst nach zwei stabilen Beobachtungen und erfolgreicher JSON-Prüfung verschiebt er sie nach `verarbeitet/pending`. Nach einem abgebrochenen Schreibvorgang die Mappe manuell prüfen und nur noch nicht importierte Dateien zurücklegen. Das verhindert doppelte Zeilen bei Archivierungsfehlern.

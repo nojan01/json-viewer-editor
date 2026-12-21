@@ -1,4 +1,4 @@
-# Updates und Release 1.5.6
+# Updates und Release 1.5.7
 
 Die App prüft beim Start still auf Updates. Über den „Update“-Button rechts neben „?“ in der oberen Werkzeugleiste oder über „Hilfe → Nach Updates suchen…“ wird die Prüfung manuell gestartet. Eine gefundene Version wird erst nach Zustimmung heruntergeladen. Ungespeicherte Tabs müssen zuvor gespeichert oder ausdrücklich verworfen werden. Signaturfehler brechen die Installation ab; nach erfolgreicher Installation erfolgt der Neustart. Windows startet dazu seinen Installer.
 

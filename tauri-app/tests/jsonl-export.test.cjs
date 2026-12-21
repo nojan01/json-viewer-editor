@@ -16,8 +16,8 @@ test('jsonToJsonl keeps newlines inside strings escaped',()=>{
  assert.deepEqual(json.parseNdjson(out),[{t:'x\ny'}]);
 });
 
-test('jsonToJsonl of an empty array yields an empty line set',()=>{
- assert.equal(json.jsonToJsonl([]),'\n');
+test('jsonToJsonl rejects empty arrays',()=>{
+ assert.throws(()=>json.jsonToJsonl([]),/No records/);
 });
 
 test('JSONL round-trip through JSON array is lossless',()=>{

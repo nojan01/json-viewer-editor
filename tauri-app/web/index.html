@@ -2173,6 +2173,7 @@
             <button id="btnSchema" disabled title="Schema-Validierung">
                 <span class="icon">📐</span>
             </button>
+            <button id="btnPatch" title="JSON Patch (RFC 6902)">Patch</button>
             <button id="btnBulk" disabled title="Bulk-Operationen">
                 <span class="icon">⚡</span>
             </button>
@@ -2829,7 +2830,7 @@
                 <div class="help-features">
                     <div class="help-feature">
                         <strong>Änderungsverfolgung</strong>
-                        <p>Alle Bearbeitungen am Dokument (Werte ändern, Keys hinzufügen/löschen) werden intern als JSON Patch Operationen nach RFC 6902 aufgezeichnet.</p>
+                        <p>Patch vergleicht den aktuellen Tab mit dem Stand beim Öffnen. Rückgängig gemachte Änderungen entfallen. Speichern behält die Vergleichsbasis bei.</p>
                     </div>
                     <div class="help-feature">
                         <strong>Export</strong>
@@ -2837,7 +2838,7 @@
                     </div>
                     <div class="help-feature">
                         <strong>Operationen</strong>
-                        <p>Unterstützte Patch-Operationen: <code>add</code> (Hinzufügen), <code>remove</code> (Entfernen), <code>replace</code> (Ersetzen). Jede Operation enthält den JSON Pointer Pfad und den neuen Wert.</p>
+                        <p>Unterstützte Patch-Operationen: <code>add</code> (Hinzufügen), <code>remove</code> (Entfernen), <code>replace</code> (Ersetzen). Nur add und replace enthalten einen neuen Wert.</p>
                     </div>
                 </div>
             </div>

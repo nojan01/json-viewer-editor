@@ -103,7 +103,8 @@
     }
     function getField(object, field) {
         if (!object || typeof object !== 'object') return undefined;
-        const parts = String(field).split('.').filter(Boolean);
+        const json = typeof module !== 'undefined' ? require('./json-core.js') : root.JsonCore;
+        const parts = json.parsePath('root' + (field.startsWith('[') ? '' : '.') + field);
         let value = object;
         for (const part of parts) {
             if (value === null || typeof value !== 'object' || !Object.hasOwn(value, part)) return undefined;
@@ -116,7 +117,8 @@
         const visit = (value, prefix, depth) => {
             if (value === null || typeof value !== 'object' || Array.isArray(value) || depth > 3) return;
             for (const key of Object.keys(value)) {
-                const path = prefix ? `${prefix}.${key}` : key, child = value[key];
+                const json = typeof module !== 'undefined' ? require('./json-core.js') : root.JsonCore;
+                const path = json.appendPath(prefix, key).replace(/^\./, ''), child = value[key];
                 if (child === null || typeof child !== 'object') fields.add(path);
                 else if (!Array.isArray(child)) visit(child, path, depth + 1);
                 if (fields.size >= limit) return;

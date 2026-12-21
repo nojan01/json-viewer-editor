@@ -64,7 +64,11 @@
         if(type==='string')return String(v);
         if(type==='number') {
             if(typeof v==='number')return v;
-            if(typeof v==='string'&&v.trim()&&Number.isFinite(Number(v)))return Number(v);
+            if(typeof v==='string' && v.trim()) {
+                const json = typeof module !== 'undefined' ? require('./json-core.js') : root.JsonCore;
+                const number = json.parseValue(v.trim());
+                if (typeof number === 'number') return number;
+            }
         }
         if(type==='boolean') {
             if(typeof v==='boolean')return v;

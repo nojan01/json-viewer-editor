@@ -168,6 +168,7 @@
     // JSON Lines: an array root becomes one line per element; any other value becomes one line.
     function jsonToJsonl(data) {
         if (data === undefined) throw new Error('Keine Daten zum Exportieren');
+        if (Array.isArray(data) && !data.length) throw new Error('Keine Datensätze / No records');
         const items = Array.isArray(data) ? data : [data];
         return items.map(item => JSON.stringify(item)).join('\n') + '\n';
     }
@@ -178,7 +179,7 @@
     }
 
     // Validate the complete operation before touching the document.
-    function bulkEdit(data, op, from, to, valueText) {
+    function bulkEdit(data, op, from, to, valueText, preview = false) {
         if (!from) throw new Error('Bitte Key-Name eingeben');
         let replacement, expected;
         if (op === 'renameKey' && !to) throw new Error('Bitte neuen Key-Namen eingeben');
@@ -198,12 +199,14 @@
         let count = 0;
         for (const item of objects) {
             if (op === 'addKey' && !own(item, from)) {
-                define(item, from, JSON.parse(JSON.stringify(replacement))); count++;
+                if (!preview) define(item, from, JSON.parse(JSON.stringify(replacement)));
+                count++;
             } else if (own(item, from)) {
-                if (op === 'renameKey') { define(item, to, item[from]); delete item[from]; count++; }
-                else if (op === 'deleteKey') { delete item[from]; count++; }
+                if (op === 'renameKey') { if (!preview) { define(item, to, item[from]); delete item[from]; } count++; }
+                else if (op === 'deleteKey') { if (!preview) delete item[from]; count++; }
                 else if (op === 'replaceValue' && JSON.stringify(item[from]) === JSON.stringify(expected)) {
-                    define(item, from, JSON.parse(JSON.stringify(replacement))); count++;
+                    if (!preview) define(item, from, JSON.parse(JSON.stringify(replacement)));
+                count++;
                 }
             }
         }
@@ -220,7 +223,34 @@
     function seedKeys(value, keys) { keyCache.set(value, keys); }
     function invalidateKeys() { keyCache = new WeakMap(); }
 
-    const api = { parseValue, seedKeys, sortedKeys, invalidateKeys, own, define, appendPath, parsePath, pathFromParts, parentPath, getAtPath, parseDocument, parseNdjson, jsonToJsonl, jsonlToJson, bulkEdit };
+    function parseFile(text, name) {
+        return /\.(ndjson|jsonl)$/i.test(name)
+            ? {data: parseNdjson(text), wasConcatenated: false, indent: '', crlf: text.includes('\r\n')}
+            : parseDocument(text);
+    }
+    function jsonPatch(before, after) {
+        const ops = [];
+        const child = (path, key) => path + '/' + key.replace(/~/g, '~0').replace(/\//g, '~1');
+        function diff(a, b, path) {
+            if (a === b) return;
+            if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) {
+                ops.push({op:'replace', path, value:b});
+                return;
+            }
+            // Remove array tails from the end so remaining indices stay stable.
+            for (const key of Object.keys(a).reverse()) {
+                if (!own(b, key)) ops.push({op:'remove', path:child(path,key)});
+            }
+            for (const key of Object.keys(b)) {
+                const next = child(path,key);
+                if (!own(a,key)) ops.push({op:'add',path:next,value:b[key]});
+                else diff(a[key],b[key],next);
+            }
+        }
+        diff(before, after, '');
+        return ops;
+    }
+    const api = { jsonPatch, parseFile, parseValue, seedKeys, sortedKeys, invalidateKeys, own, define, appendPath, parsePath, pathFromParts, parentPath, getAtPath, parseDocument, parseNdjson, jsonToJsonl, jsonlToJson, bulkEdit };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.JsonCore = api;
 })(globalThis);

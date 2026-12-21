@@ -7,12 +7,8 @@
 
     function getField(object, field) {
         if (!object || typeof object !== 'object' || Array.isArray(object)) return undefined;
-        let value = object;
-        for (const part of String(field).split('.').filter(Boolean)) {
-            if (value === null || typeof value !== 'object' || !Object.hasOwn(value, part)) return undefined;
-            value = value[part];
-        }
-        return value;
+        const core = typeof module !== 'undefined' ? require('./workspace-core.js') : root.WorkspaceCore;
+        return core.getField(object, field);
     }
     // Same key identity as the smart file comparison: type and JSON value, so 1 and "1" stay different.
     function keyToken(row, field) {

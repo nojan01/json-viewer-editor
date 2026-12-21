@@ -47,63 +47,41 @@ if ([string]::IsNullOrWhiteSpace($TargetSheet) -or
     throw "Ungültige Zielmappe oder leeres Zielblatt."
 }
 $targetPath = Join-Path (Get-Item -LiteralPath $WatchFolder).FullName $TargetWorkbook
-$settings = @{ Workbook = $TargetWorkbook; Sheet = $TargetSheet; Path = $targetPath; Script = $scriptPath }
-
-# FileSystemWatcher erstellen (da alles erlaubt ist)
-$watcher = New-Object System.IO.FileSystemWatcher
-$watcher.Path = $WatchFolder
-$watcher.Filter = "*_transfer_*.json"
-$watcher.EnableRaisingEvents = $true
-
-# Event-Handler
-$action = {
-    $filePath = $Event.SourceEventArgs.FullPath
-    $fileName = $Event.SourceEventArgs.Name
-    
-    # Kurz warten bis Datei vollstaendig geschrieben ist
-    Start-Sleep -Milliseconds 500
-    
-    if (Test-Path $filePath) {
-        Write-Host ""
-        Write-Host ">>> Neue Datei: $fileName" -ForegroundColor Cyan
-        
-        try {
-            # JSON lesen
-            $json = Get-Content -LiteralPath $filePath -Raw -Encoding UTF8 | ConvertFrom-Json
-            $settings = $Event.MessageData
-            if ($json.excelFile -ne $settings.Workbook -or $json.sheetName -ne $settings.Sheet) {
-                throw "Transferziel wurde für diesen Watcher nicht freigegeben."
-            }
-            $target = Get-Item -LiteralPath $settings.Path -ErrorAction Stop
-            if ($target.PSIsContainer -or ($target.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                throw "Die Zielmappe muss eine reguläre XLSX-Datei sein."
-            }
-            $watchFolder = Split-Path $filePath -Parent
-            & $settings.Script -JsonFile $filePath -ExcelFile $settings.Path -SheetName $settings.Sheet
-            if (!$?) { throw "Übertragung fehlgeschlagen." }
-
-            # Datei in verarbeitet-Ordner verschieben
-            $processedFolder = Join-Path $watchFolder "verarbeitet"
-            $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
-            $newName = "$timestamp`_$fileName"
-            Move-Item -LiteralPath $filePath -Destination (Join-Path $processedFolder $newName) -Force
-            
-            Write-Host "    Verschoben nach: verarbeitet\$newName" -ForegroundColor Gray
-            
-        } catch {
-            Write-Host "    FEHLER: $_" -ForegroundColor Red
-        }
-    }
+# Reconcile on startup and every two seconds, including renamed and slow downloads.
+# Claim complete transfers before writing. Never automatically replay uncertain writes.
+$ErrorActionPreference = 'Stop'
+$pending = Join-Path $processedFolder 'pending'
+[IO.Directory]::CreateDirectory($pending) | Out-Null
+Get-ChildItem -LiteralPath $pending -File | ForEach-Object {
+    Write-Warning "Bitte vor erneutem Import den Excel-Stand pruefen: $($_.FullName)"
 }
-
-# Event registrieren
-Register-ObjectEvent $watcher "Created" -MessageData $settings -Action $action | Out-Null
-
-# Warten (Ctrl+C zum Beenden)
-try {
-    while ($true) { Start-Sleep -Seconds 1 }
-} finally {
-    $watcher.EnableRaisingEvents = $false
-    Get-EventSubscriber | Unregister-Event
-    Write-Host "Watcher beendet." -ForegroundColor Yellow
+$seen = @{}
+while ($true) {
+    $next = @{}
+    foreach ($file in Get-ChildItem -LiteralPath $WatchFolder -Filter '*_transfer_*.json' -File) {
+        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        $path = $file.FullName
+        $next[$path] = "$($file.Length)-$($file.LastWriteTimeUtc.Ticks)"
+        if ($seen[$path] -ne $next[$path]) { continue }
+        try {
+            $stream = [IO.File]::Open($path, 'Open', 'Read', 'None')
+            try {
+                $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false,$true))
+                $json = ConvertFrom-Json -InputObject $reader.ReadToEnd()
+            } finally { $stream.Dispose() }
+            if ($json.excelFile -ne $TargetWorkbook -or $json.sheetName -ne $TargetSheet) { continue }
+            $target = Get-Item -LiteralPath $targetPath
+            if ($target.PSIsContainer -or ($target.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Die Zielmappe muss eine regulaere XLSX-Datei sein."
+            }
+            $name = [guid]::NewGuid().ToString('N') + '_' + $file.Name
+            $claim = Join-Path $pending $name
+            [IO.File]::Move($path, $claim)
+            & $scriptPath -JsonFile $claim -ExcelFile $targetPath -SheetName $TargetSheet
+            if (!$?) { throw "Uebertragung fehlgeschlagen: $claim" }
+            [IO.File]::Move($claim, (Join-Path $processedFolder $name))
+        } catch { Write-Warning "Transfer $path - $_" }
+    }
+    $seen = $next
+    Start-Sleep -Seconds 2
 }

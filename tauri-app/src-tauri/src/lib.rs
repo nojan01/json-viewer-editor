@@ -406,13 +406,35 @@ fn save_file_chunk(
     Ok(())
 }
 
-// Commit a fully written staged file by replacing the target with its sibling.
+fn revision(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    std::io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn check_revision(path: &Path, expected: &str) -> Result<(), String> {
+    if revision(path)? != expected {
+        return Err("Datei extern geändert. Bitte neu öffnen oder unter anderem Namen speichern. / File changed externally.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn file_revision(app: AppHandle, path: String) -> Result<String, String> {
+    require_selected(&app, &path)?;
+    revision(Path::new(&path))
+}
+
 #[tauri::command]
 fn save_file_finish(
     app: AppHandle,
     path: String,
+    expected: Option<String>,
+    source: Option<String>,
     store: tauri::State<'_, ChunkedSaveStore>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     require_save_target(&app, &path)?;
     let target = PathBuf::from(path);
     ensure_export_file(&target)?;
@@ -424,13 +446,25 @@ fn save_file_finish(
         .cloned()
         .ok_or("Kein aktiver Speichervorgang für diese Datei".to_string())?;
 
+    let saved = revision(&temporary)?;
+    if let Some(expected) = expected {
+        let original = Path::new(source.as_deref().ok_or("Missing source")?);
+        require_selected(&app, original.to_str().ok_or("Invalid path")?)?;
+        if original == target
+            || (original.exists()
+                && target.exists()
+                && same_file::is_same_file(original, &target).map_err(|e| e.to_string())?)
+        {
+            check_revision(&target, &expected)?;
+        }
+    }
     commit_staged_file(&temporary, &target)?;
     store
         .files
         .lock()
         .map_err(|e| format!("Lock-Fehler: {}", e))?
         .remove(&target);
-    Ok(())
+    Ok(saved)
 }
 
 // An atomic rename replaces the inode, so retain the destination's access policy.
@@ -622,7 +656,7 @@ mod review_tests {
         let alias = dir.0.join("alias.json");
         fs::write(&source, b"123").unwrap();
         fs::hard_link(&source, &alias).unwrap();
-        copy_document(&source, &alias).unwrap();
+        copy_document(&source, &alias, &revision(&source).unwrap()).unwrap();
         assert_eq!(fs::read(source).unwrap(), b"123");
     }
 }
@@ -744,23 +778,24 @@ fn detect_json_format(bytes: &[u8]) -> (String, bool) {
 // Helper: serialize JSON with custom indent into a writer
 // Copy a file byte-for-byte (for saving unmodified files 1:1)
 #[tauri::command]
-fn copy_file(app: AppHandle, source: String, dest: String) -> Result<(), String> {
+fn copy_file(app: AppHandle, source: String, dest: String, expected: String) -> Result<(), String> {
     require_selected(&app, &source)?;
     require_save_target(&app, &dest)?;
     ensure_supported_file(Path::new(&source), "gelesen")?;
     ensure_supported_file(Path::new(&dest), "geschrieben")?;
     // If source == dest, nothing to do (file is already there)
-    copy_document(Path::new(&source), Path::new(&dest))
+    copy_document(Path::new(&source), Path::new(&dest), &expected)
 }
 
-fn copy_document(source: &Path, target: &Path) -> Result<(), String> {
+fn copy_document(source: &Path, target: &Path, expected: &str) -> Result<(), String> {
     if target.exists() && same_file::is_same_file(source, target).map_err(|e| e.to_string())? {
-        return Ok(());
+        return check_revision(source, expected);
     }
     let parent = target.parent().unwrap_or(Path::new("."));
     let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     let mut input = fs::File::open(source).map_err(|e| e.to_string())?;
     std::io::copy(&mut input, &mut staged).map_err(|e| e.to_string())?;
+    check_revision(staged.path(), expected)?;
     commit_staged_file(&staged.into_temp_path(), target)
 }
 
@@ -1517,6 +1552,7 @@ pub fn run() {
             parse_json_compact,
             get_compact_bytes,
             get_file_stats,
+            file_revision,
             get_file_size,
             set_menu_language,
             get_window_state,
@@ -1723,4 +1759,17 @@ mod ndjson_tests {
     fn rejects_empty_input() {
         assert!(compact_document(b"\n  \n", true).is_err());
     }
+}
+
+#[test]
+fn changed_source_preserves_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.json");
+    let b = dir.path().join("b.json");
+    fs::write(&a, "1").unwrap();
+    let old = revision(&a).unwrap();
+    fs::write(&a, "2").unwrap();
+    fs::write(&b, "3").unwrap();
+    assert!(copy_document(&a, &b, &old).is_err());
+    assert_eq!(fs::read_to_string(b).unwrap(), "3");
 }
